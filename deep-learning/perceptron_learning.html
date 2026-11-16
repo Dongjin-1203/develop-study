@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>퍼셉트론 학습 시각화</title>
+<style>
+  :root { --blue:#3b6fd4; --red:#d9534f; --bg:#f6f7f9; --card:#fff; --text:#222; --muted:#666; --ok:#2e9e5b; --warn:#e08a00; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text);
+    font-family:"Pretendard","Malgun Gothic",system-ui,sans-serif; line-height:1.5; }
+  h1 { font-size:1.4rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 20px; font-size:.95rem; }
+  .layout { display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start; }
+  .card { background:var(--card); border-radius:12px; padding:16px; box-shadow:0 1px 4px rgba(0,0,0,.08); }
+  .panel { width:380px; max-width:100%; display:flex; flex-direction:column; gap:16px; }
+  .panel h2 { font-size:1rem; margin:0 0 10px; }
+  canvas { display:block; border-radius:8px; max-width:100%; }
+  .slider-row { margin-bottom:8px; }
+  .slider-row label { display:flex; justify-content:space-between; font-size:.9rem; }
+  input[type=range] { width:100%; }
+  .btns { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  button { border:1px solid #ccd; background:#fff; border-radius:6px; padding:6px 11px; cursor:pointer; font-size:.86rem; }
+  button:hover { background:#eef2ff; }
+  button.primary { background:var(--blue); color:#fff; border-color:var(--blue); }
+  button.primary:hover { background:#2f5cb8; }
+  button.active { background:#222; color:#fff; border-color:#222; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .rule { font-family:Consolas,monospace; font-size:.85rem; background:#f0f2f6; padding:8px 10px; border-radius:6px; line-height:1.7; }
+  .eqbar { font-size:1rem; margin-bottom:12px; text-align:center; line-height:1.8; }
+  .calc { font-family:Consolas,monospace; font-size:.84rem; background:#fafbfc; border:1px solid #e6e8ee; padding:8px 10px; border-radius:6px; line-height:1.75; min-height:130px; }
+  .status { font-size:.95rem; font-weight:700; padding:8px 10px; border-radius:6px; background:#f0f2f6; }
+  .status.ok { background:#e3f5ea; color:var(--ok); }
+  .status.fail { background:#fdecea; color:#c0392b; }
+  .tag-ok { color:var(--ok); font-weight:700; } .tag-bad { color:#c0392b; font-weight:700; }
+  .log { font-size:.82rem; max-height:180px; overflow:auto; font-family:Consolas,monospace; }
+  .log div { padding:2px 0; border-bottom:1px dashed #eee; }
+  .legend { display:flex; gap:14px; font-size:.82rem; margin-top:10px; color:var(--muted); flex-wrap:wrap; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:4px; vertical-align:-1px; }
+  .note { font-size:.84rem; color:var(--muted); margin:0; }
+  .stats { display:flex; gap:10px; margin-bottom:8px; }
+  .stat { flex:1; background:#f0f2f6; border-radius:8px; padding:6px 8px; text-align:center; }
+  .stat b { display:block; font-size:1.15rem; font-variant-numeric:tabular-nums; }
+  .stat span { font-size:.75rem; color:var(--muted); }
+</style>
+</head>
+<body>
+  <h1>퍼셉트론 학습</h1>
+  <p class="sub">샘플을 하나씩 보여 주고, <b>틀렸을 때만</b> 가중치를 고치는 과정을 지켜보세요. 결정 경계가 조금씩 움직여 모든 점이 올바른 쪽에 놓이면 학습이 끝납니다.</p>
+
+  <div class="layout">
+    <div class="card" style="width:560px;max-width:100%">
+      <div class="rule eqbar" id="params"></div>
+      <canvas id="cv" width="520" height="520"></canvas>
+      <div style="margin-top:12px">
+        <div class="note" style="margin-bottom:4px"><b>방금 처리한 샘플의 계산</b> &nbsp;(오차 = y − ŷ, &nbsp;w ← w + η·오차·x, &nbsp;b ← b + η·오차)</div>
+        <div class="calc" id="calc">아직 진행하지 않았습니다. ▶ 버튼을 눌러 첫 샘플을 처리해 보세요.</div>
+      </div>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--red)"></span>예측 1</span>
+        <span><span class="dot" style="background:var(--blue)"></span>예측 0</span>
+        <span>━ 현재 경계</span>
+        <span style="color:#999">┈ 이전 경계들(흐릿)</span>
+        <span>◎ 점선 원 = 다음에 볼 샘플</span>
+        <span>테두리: <b style="color:#2e9e5b">초록</b> 정답 / <b style="color:#f0ad00">노랑</b> 오답</span>
+      </div>
+      <div style="margin-top:14px">
+        <div class="note" style="margin-bottom:4px">에폭별 틀린 샘플 수 (0이 되면 수렴)</div>
+        <canvas id="chart" width="520" height="130" style="background:#fafbfc;border:1px solid #e6e8ee"></canvas>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="card">
+        <h2>제어</h2>
+        <div class="btns" style="margin-bottom:10px">
+          <button class="primary" id="btnStep">▶ 한 샘플 진행</button>
+          <button id="btnEpoch">⏭ 한 에폭 진행</button>
+          <button id="btnAuto">⏵ 자동 재생</button>
+          <button id="btnReset">↺ 초기화</button>
+        </div>
+        <div class="slider-row"><label>학습률 η <b id="etav"></b></label><input id="eta" type="range" min="0.01" max="1" step="0.01" value="0.1"></div>
+        <div class="slider-row"><label>재생 간격 <b id="spdv"></b></label><input id="spd" type="range" min="40" max="1200" step="20" value="500"></div>
+        <div class="note" style="margin:8px 0 4px">데이터셋 (바꾸면 초기화)</div>
+        <div class="btns" id="datasets"></div>
+        <div class="note" style="margin:8px 0 4px">초기 가중치</div>
+        <div class="btns" id="inits"></div>
+      </div>
+
+      <div class="card">
+        <div class="stats">
+          <div class="stat"><b id="sEpoch">1</b><span>에폭</span></div>
+          <div class="stat"><b id="sErr">0</b><span>이번 에폭 오답</span></div>
+          <div class="stat"><b id="sUpd">0</b><span>총 갱신 횟수</span></div>
+        </div>
+        <div class="status" id="status"></div>
+      </div>
+
+      <div class="card">
+        <h2>기록</h2>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const ch = document.getElementById('chart'), cctx = ch.getContext('2d');
+const W = cv.width, H = cv.height;
+const MIN = -1, MAX = 2, PAD = 36, PW = W - PAD*2, PH = H - PAD*2;
+const MAX_EPOCH = 50;
+
+const pts = [[0,0],[0,1],[1,0],[1,1]];
+const GATES = { AND:[0,0,0,1], OR:[0,1,1,1], NAND:[1,1,1,0], XOR:[0,1,1,0] };
+
+const el = id => document.getElementById(id);
+const step = z => z >= 0 ? 1 : 0;
+const fmt = (v, d=2) => (Math.abs(v) < 1e-9 ? 0 : v).toFixed(d);
+const sgn = v => v >= 0 ? `+ ${fmt(v)}` : `− ${fmt(-v)}`;
+
+let S;                       // 상태
+let dataName = 'AND', initMode = 'zero';
+let timer = null;
+
+function resetState() {
+  stopAuto();
+  const rnd = () => Math.round((Math.random()*2 - 1) * 10) / 10;
+  S = {
+    w: initMode === 'zero' ? [0,0] : [rnd(), rnd()],
+    b: initMode === 'zero' ? 0 : rnd(),
+    epoch: 1, idx: 0, errs: 0, updates: 0,
+    hist: [], errHist: [], converged: false, failed: false,
+    last: null, log: [], prev: null,
+  };
+  S.hist.push([...S.w, S.b]);
+  render();
+}
+
+function stepOne() {
+  if (S.converged || S.failed) return;
+  const eta = +el('eta').value;
+  const [x1, x2] = pts[S.idx];
+  const t = GATES[dataName][S.idx];
+  const before = [...S.w, S.b];
+  const z = S.w[0]*x1 + S.w[1]*x2 + S.b;
+  const yh = step(z), e = t - yh;
+  S.prev = before;
+  if (e !== 0) {
+    S.w[0] += eta*e*x1; S.w[1] += eta*e*x2; S.b += eta*e;
+    S.errs++; S.updates++;
+    S.hist.push([...S.w, S.b]);
+  }
+  const after = [...S.w, S.b];
+  S.last = { idx:S.idx, x:[x1,x2], t, z, yh, e, eta, before, after, epoch:S.epoch };
+  S.log.unshift(S.last);
+  if (S.log.length > 40) S.log.pop();
+
+  S.idx++;
+  if (S.idx === 4) {
+    S.errHist.push(S.errs);
+    if (S.errs === 0) { S.converged = true; stopAuto(); }
+    else if (S.epoch >= MAX_EPOCH) { S.failed = true; stopAuto(); }
+    else { S.epoch++; S.idx = 0; S.errs = 0; }
+    if (S.converged) S.idx = 0;
+  }
+  render();
+}
+
+function stepEpoch() {
+  if (S.converged || S.failed) return;
+  const startEpoch = S.epoch;
+  do { stepOne(); } while (!S.converged && !S.failed && S.idx !== 0);
+}
+
+function startAuto() {
+  if (timer || S.converged || S.failed) return;
+  el('btnAuto').textContent = '⏸ 일시정지';
+  timer = setInterval(stepOne, +el('spd').value);
+}
+function stopAuto() {
+  if (timer) { clearInterval(timer); timer = null; }
+  const b = el('btnAuto'); if (b) b.textContent = '⏵ 자동 재생';
+}
+
+// ---------- 그리기 ----------
+const toX = x => PAD + (x - MIN)/(MAX - MIN)*PW;
+const toY = y => PAD + (MAX - y)/(MAX - MIN)*PH;
+const fromX = px => MIN + (px - PAD)/PW*(MAX - MIN);
+const fromY = py => MAX - (py - PAD)/PH*(MAX - MIN);
+
+function drawRegions() {
+  const [w1, w2] = S.w, b = S.b;
+  const img = ctx.createImageData(PW, PH);
+  for (let j = 0; j < PH; j++) for (let i = 0; i < PW; i++) {
+    const on = step(w1*fromX(PAD+i) + w2*fromY(PAD+j) + b) === 1;
+    const k = (j*PW + i)*4;
+    if (on) { img.data[k]=217; img.data[k+1]=83; img.data[k+2]=79; }
+    else    { img.data[k]=59;  img.data[k+1]=111; img.data[k+2]=212; }
+    img.data[k+3] = 38;
+  }
+  ctx.putImageData(img, PAD, PAD);
+}
+
+function drawGrid() {
+  ctx.lineWidth = 1; ctx.font = '12px sans-serif'; ctx.fillStyle = '#555'; ctx.textAlign = 'center';
+  for (let v = MIN; v <= MAX; v++) {
+    ctx.strokeStyle = v === 0 ? '#888' : '#ddd';
+    ctx.beginPath(); ctx.moveTo(toX(v), PAD); ctx.lineTo(toX(v), H-PAD); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(PAD, toY(v)); ctx.lineTo(W-PAD, toY(v)); ctx.stroke();
+    ctx.fillText(v, toX(v), H-PAD+16);
+    ctx.textAlign = 'right'; ctx.fillText(v, PAD-6, toY(v)+4); ctx.textAlign = 'center';
+  }
+  ctx.fillStyle = '#222'; ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('x₁', W-PAD+2, H-PAD+16);
+  ctx.textAlign = 'left'; ctx.fillText('x₂', PAD+6, PAD-8);
+  ctx.strokeStyle = '#999'; ctx.strokeRect(PAD, PAD, PW, PH);
+}
+
+function boundaryEnds(w1, w2, b) {
+  if (Math.abs(w1) < 1e-9 && Math.abs(w2) < 1e-9) return null;
+  const hits = [];
+  const add = (x, y) => { if (x >= MIN-1e-9 && x <= MAX+1e-9 && y >= MIN-1e-9 && y <= MAX+1e-9) hits.push([x,y]); };
+  if (Math.abs(w2) > 1e-9) { add(MIN, -(w1*MIN + b)/w2); add(MAX, -(w1*MAX + b)/w2); }
+  if (Math.abs(w1) > 1e-9) { add(-(w2*MIN + b)/w1, MIN); add(-(w2*MAX + b)/w1, MAX); }
+  return hits.length >= 2 ? hits : null;
+}
+function strokeLine(h, color, width, dash) {
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+  ctx.beginPath(); ctx.moveTo(toX(h[0][0]), toY(h[0][1])); ctx.lineTo(toX(h[1][0]), toY(h[1][1])); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawHistory() {
+  const n = S.hist.length;
+  const from = Math.max(0, n - 13);
+  for (let i = from; i < n - 1; i++) {
+    const h = boundaryEnds(...S.hist[i]);
+    if (!h) continue;
+    const age = (i - from) / Math.max(1, n - 1 - from);
+    ctx.globalAlpha = 0.15 + 0.4*age;
+    strokeLine(h, '#555', 1.5, [5, 5]);
+    ctx.globalAlpha = 1;
+  }
+  // 직전 갱신 이전 경계 강조 (경계가 어디서 어디로 움직였는지)
+  if (S.last && S.last.e !== 0) {
+    const h = boundaryEnds(...S.last.before);
+    if (h) strokeLine(h, '#e08a00', 2, [8, 5]);
+  }
+  const cur = boundaryEnds(S.w[0], S.w[1], S.b);
+  if (cur) strokeLine(cur, '#111', 3);
+}
+
+function drawNormal() {
+  const [w1, w2] = S.w, b = S.b, n = Math.hypot(w1, w2);
+  if (n < 1e-9) return;
+  const px = -b*w1/(n*n), py = -b*w2/(n*n), len = 0.4;
+  const ex = px + w1/n*len, ey = py + w2/n*len;
+  const ax = toX(px), ay = toY(py), bx = toX(ex), by = toY(ey);
+  ctx.strokeStyle = ctx.fillStyle = '#2a8f4e'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  const a = Math.atan2(by-ay, bx-ax);
+  ctx.beginPath(); ctx.moveTo(bx, by);
+  ctx.lineTo(bx - 10*Math.cos(a-0.4), by - 10*Math.sin(a-0.4));
+  ctx.lineTo(bx - 10*Math.cos(a+0.4), by - 10*Math.sin(a+0.4));
+  ctx.closePath(); ctx.fill();
+}
+
+function drawPoints() {
+  const tgt = GATES[dataName];
+  pts.forEach(([x1, x2], i) => {
+    const z = S.w[0]*x1 + S.w[1]*x2 + S.b, y = step(z);
+    const cx = toX(x1), cy = toY(x2);
+    // 다음에 볼 샘플 표시
+    if (!S.converged && !S.failed && i === S.idx) {
+      ctx.strokeStyle = '#222'; ctx.lineWidth = 2; ctx.setLineDash([4,4]);
+      ctx.beginPath(); ctx.arc(cx, cy, 25, 0, Math.PI*2); ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI*2);
+    ctx.fillStyle = y ? '#d9534f' : '#3b6fd4'; ctx.fill();
+    ctx.lineWidth = 3.5; ctx.strokeStyle = (y === tgt[i]) ? '#2e9e5b' : '#f0ad00'; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(y, cx, cy+5);
+    ctx.fillStyle = '#333'; ctx.font = '12px sans-serif';
+    ctx.fillText(`정답 ${tgt[i]}`, cx, cy + (x2 === 1 ? -24 : 36));
+  });
+}
+
+function drawChart() {
+  const w = ch.width, h = ch.height, L = 34, R = 10, T = 12, B = 22;
+  cctx.clearRect(0, 0, w, h);
+  cctx.font = '11px sans-serif'; cctx.fillStyle = '#666'; cctx.textAlign = 'right';
+  for (let v = 0; v <= 4; v++) {
+    const y = T + (4 - v)/4*(h - T - B);
+    cctx.strokeStyle = '#e8e8e8'; cctx.beginPath(); cctx.moveTo(L, y); cctx.lineTo(w-R, y); cctx.stroke();
+    cctx.fillText(v, L-6, y+4);
+  }
+  const n = S.errHist.length;
+  if (!n) { cctx.textAlign = 'center'; cctx.fillText('한 에폭이 끝나면 여기에 기록됩니다', w/2, h/2); return; }
+  const maxX = Math.max(10, n);
+  const px = i => L + (i + 0.5)/maxX*(w - L - R);
+  const py = v => T + (4 - v)/4*(h - T - B);
+  cctx.strokeStyle = '#3b6fd4'; cctx.lineWidth = 2; cctx.beginPath();
+  S.errHist.forEach((v, i) => i ? cctx.lineTo(px(i), py(v)) : cctx.moveTo(px(i), py(v)));
+  cctx.stroke();
+  S.errHist.forEach((v, i) => {
+    cctx.fillStyle = v === 0 ? '#2e9e5b' : '#3b6fd4';
+    cctx.beginPath(); cctx.arc(px(i), py(v), 4, 0, Math.PI*2); cctx.fill();
+  });
+  cctx.fillStyle = '#666'; cctx.textAlign = 'center';
+  const stepX = maxX > 20 ? 5 : 1;
+  for (let i = 0; i < maxX; i += stepX) cctx.fillText(i+1, px(i), h-6);
+}
+
+function renderPanels() {
+  el('etav').textContent = (+el('eta').value).toFixed(2);
+  el('spdv').textContent = el('spd').value + ' ms';
+  el('sEpoch').textContent = S.epoch;
+  el('sErr').textContent = S.errs;
+  el('sUpd').textContent = S.updates;
+  el('params').innerHTML =
+    `<b>w₁ = ${fmt(S.w[0])} &nbsp; w₂ = ${fmt(S.w[1])} &nbsp; b = ${fmt(S.b)}</b><br>` +
+    `z = ${fmt(S.w[0])}·x₁ ${sgn(S.w[1])}·x₂ ${sgn(S.b)} &nbsp;(경계: z = 0)`;
+
+  const st = el('status');
+  if (S.converged) {
+    st.className = 'status ok';
+    st.textContent = `✅ 수렴! ${S.epoch}에폭 만에 한 바퀴 모두 정답 (총 ${S.updates}번 갱신)`;
+  } else if (S.failed) {
+    st.className = 'status fail';
+    st.textContent = `❌ ${MAX_EPOCH}에폭이 지나도 수렴하지 못함. ${dataName}은(는) 직선 하나로 분리할 수 없는 데이터입니다.`;
+  } else {
+    st.className = 'status';
+    const [x1, x2] = pts[S.idx];
+    st.textContent = `다음 샘플: (${x1}, ${x2}) · 정답 ${GATES[dataName][S.idx]}`;
+  }
+  el('btnStep').disabled = el('btnEpoch').disabled = S.converged || S.failed;
+  el('btnAuto').disabled = S.converged || S.failed;
+
+  const L = S.last;
+  if (L) {
+    const [x1, x2] = L.x, [w1, w2, b] = L.before;
+    let h = `샘플 (${x1}, ${x2}), 정답 y = ${L.t}<br>` +
+      `z = ${fmt(w1)}·${x1} + ${fmt(w2)}·${x2} + ${fmt(b)} = <b>${fmt(L.z)}</b><br>` +
+      `ŷ = step(z) = <b>${L.yh}</b> &nbsp; → &nbsp;` +
+      (L.e === 0 ? `<span class="tag-ok">맞음 ✓</span>` : `<span class="tag-bad">틀림 ✗</span>`) + `<br>` +
+      `오차 = y − ŷ = ${L.t} − ${L.yh} = <b>${L.e}</b><br>`;
+    if (L.e === 0) h += `오차가 0이므로 w, b는 <b>그대로</b>`;
+    else {
+      const [a1, a2, ab] = L.after;
+      h += `w₁ ← ${fmt(w1)} + ${L.eta}·${L.e}·${x1} = <b>${fmt(a1)}</b><br>` +
+           `w₂ ← ${fmt(w2)} + ${L.eta}·${L.e}·${x2} = <b>${fmt(a2)}</b><br>` +
+           `b &nbsp;← ${fmt(b)} + ${L.eta}·${L.e} = <b>${fmt(ab)}</b>`;
+    }
+    el('calc').innerHTML = h;
+  } else el('calc').textContent = '아직 진행하지 않았습니다. ▶ 버튼을 눌러 첫 샘플을 처리해 보세요.';
+
+  el('log').innerHTML = S.log.map(l =>
+    `<div>E${l.epoch} (${l.x.join(',')}) y=${l.t} ŷ=${l.yh} ` +
+    (l.e === 0 ? `<span class="tag-ok">✓</span>` :
+      `<span class="tag-bad">✗</span> → w=(${fmt(l.after[0],1)}, ${fmt(l.after[1],1)}) b=${fmt(l.after[2],1)}`) + `</div>`
+  ).join('') || '<div style="color:#999">기록 없음</div>';
+}
+
+function render() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  drawRegions(); drawGrid(); drawHistory(); drawNormal(); drawPoints();
+  drawChart(); renderPanels();
+}
+
+// ---------- UI ----------
+function buildUI() {
+  const ds = el('datasets');
+  Object.keys(GATES).forEach(name => {
+    const b = document.createElement('button'); b.textContent = name; b.dataset.d = name;
+    b.onclick = () => { dataName = name; mark(); resetState(); };
+    ds.appendChild(b);
+  });
+  const ins = el('inits');
+  [['zero','모두 0'],['rand','무작위']].forEach(([k, label]) => {
+    const b = document.createElement('button'); b.textContent = label; b.dataset.i = k;
+    b.onclick = () => { initMode = k; mark(); resetState(); };
+    ins.appendChild(b);
+  });
+  mark();
+}
+function mark() {
+  document.querySelectorAll('#datasets button').forEach(b => b.classList.toggle('active', b.dataset.d === dataName));
+  document.querySelectorAll('#inits button').forEach(b => b.classList.toggle('active', b.dataset.i === initMode));
+}
+
+el('btnStep').onclick = () => { stopAuto(); stepOne(); };
+el('btnEpoch').onclick = () => { stopAuto(); stepEpoch(); };
+el('btnAuto').onclick = () => timer ? stopAuto() : startAuto();
+el('btnReset').onclick = resetState;
+el('eta').oninput = renderPanels;
+el('spd').oninput = () => { renderPanels(); if (timer) { stopAuto(); startAuto(); } };
+
+buildUI();
+resetState();
+</script>
+</body>
+</html>

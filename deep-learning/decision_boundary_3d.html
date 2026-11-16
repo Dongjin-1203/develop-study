@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>퍼셉트론 결정 경계 3D (입력 3개)</title>
+<style>
+  :root { --blue:#3b6fd4; --red:#d9534f; --bg:#f6f7f9; --card:#fff; --text:#222; --muted:#666; --ok:#2e9e5b; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text);
+    font-family:"Pretendard","Malgun Gothic",system-ui,sans-serif; line-height:1.5; }
+  h1 { font-size:1.4rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 20px; font-size:.95rem; }
+  .layout { display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start; }
+  .card { background:var(--card); border-radius:12px; padding:16px; box-shadow:0 1px 4px rgba(0,0,0,.08); }
+  canvas { display:block; border-radius:8px; max-width:100%; cursor:grab; touch-action:none; background:#fff; }
+  canvas:active { cursor:grabbing; }
+  .panel { width:350px; max-width:100%; display:flex; flex-direction:column; gap:16px; }
+  .panel h2 { font-size:1rem; margin:0 0 10px; }
+  .slider-row { margin-bottom:10px; }
+  .slider-row label { display:flex; justify-content:space-between; font-size:.92rem; }
+  .slider-row b { font-variant-numeric:tabular-nums; }
+  input[type=range] { width:100%; }
+  .btns { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  button { border:1px solid #ccd; background:#fff; border-radius:6px; padding:5px 10px; cursor:pointer; font-size:.85rem; }
+  button:hover { background:#eef2ff; }
+  button.active { background:var(--blue); color:#fff; border-color:var(--blue); }
+  .eq { font-family:Consolas,monospace; font-size:.85rem; background:#f0f2f6; padding:8px 10px; border-radius:6px; margin-bottom:6px; word-break:break-all; }
+  table { width:100%; border-collapse:collapse; font-size:.85rem; font-variant-numeric:tabular-nums; }
+  th, td { padding:3px 5px; text-align:center; border-bottom:1px solid #eee; }
+  th { color:var(--muted); font-weight:600; }
+  .o1 { color:var(--red); font-weight:700; } .o0 { color:var(--blue); font-weight:700; }
+  .good { color:var(--ok); font-weight:700; } .bad { color:#c0392b; font-weight:700; }
+  .verdict { margin-top:8px; font-size:.92rem; font-weight:600; }
+  .legend { display:flex; gap:14px; font-size:.85rem; margin-top:10px; color:var(--muted); flex-wrap:wrap; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:4px; vertical-align:-1px; }
+  .note { font-size:.84rem; color:var(--muted); margin:0; }
+  label.chk { font-size:.85rem; display:inline-flex; gap:4px; align-items:center; }
+</style>
+</head>
+<body>
+  <h1>퍼셉트론 결정 경계 · 3D (입력 3개)</h1>
+  <p class="sub">입력이 3개가 되면 결정 경계는 직선이 아니라 <b>평면</b>이 됩니다. 캔버스를 <b>드래그해서 회전</b>하고, 슬라이더로 <b>w₁, w₂, w₃, b</b>를 바꿔 보세요.</p>
+
+  <div class="layout">
+    <div class="card">
+      <canvas id="cv" width="560" height="560"></canvas>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--red)"></span>출력 1 (z ≥ 0)</span>
+        <span><span class="dot" style="background:var(--blue)"></span>출력 0 (z &lt; 0)</span>
+        <span style="color:#2a8f6e">▭ 결정 경계 평면 (z = 0)</span>
+        <span style="color:#2a8f4e">➜ 가중치 벡터 (w₁,w₂,w₃)</span>
+      </div>
+      <div class="btns" style="margin-top:10px">
+        <button id="resetView">시점 초기화</button>
+        <label class="chk"><input type="checkbox" id="auto"> 자동 회전</label>
+        <span class="note">축: <b style="color:#c0392b">x₁ 빨강</b> · <b style="color:#2980b9">x₂ 파랑</b> · <b style="color:#27ae60">x₃ 초록(위)</b></span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="card">
+        <h2>파라미터</h2>
+        <div class="slider-row"><label>w₁ <b id="w1v"></b></label><input id="w1" type="range" min="-3" max="3" step="0.1"></div>
+        <div class="slider-row"><label>w₂ <b id="w2v"></b></label><input id="w2" type="range" min="-3" max="3" step="0.1"></div>
+        <div class="slider-row"><label>w₃ <b id="w3v"></b></label><input id="w3" type="range" min="-3" max="3" step="0.1"></div>
+        <div class="slider-row"><label>b (편향) <b id="bv"></b></label><input id="b" type="range" min="-5" max="5" step="0.1"></div>
+        <div class="btns" id="presets"></div>
+      </div>
+
+      <div class="card">
+        <h2>현재 식</h2>
+        <div class="eq" id="eq1"></div>
+        <div class="eq" id="eq2"></div>
+        <p class="note" id="eqnote"></p>
+      </div>
+
+      <div class="card">
+        <h2>여덟 점의 계산</h2>
+        <table>
+          <thead><tr><th>x₁</th><th>x₂</th><th>x₃</th><th>z</th><th>출력</th><th>목표</th><th></th></tr></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+        <div class="btns" style="margin-top:10px" id="targets"></div>
+        <div class="verdict" id="verdict"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const MIN = -0.5, MAX = 1.5;          // 표시 범위 (평면은 이 상자로 잘라서 그림)
+const SCALE = 190;                    // 1 단위당 픽셀
+const C = 0.5;                        // 회전 중심 (정육면체 중심)
+
+// 입력 8개: 인덱스 i의 비트가 (x1,x2,x3) — x1이 최상위 비트
+const pts = [];
+for (let i = 0; i < 8; i++) pts.push([(i >> 2) & 1, (i >> 1) & 1, i & 1]);
+
+const bits = arr => pts.map((_, i) => arr(pts[i]));
+const GATES = {
+  'AND':  bits(p => p[0] & p[1] & p[2]),
+  'OR':   bits(p => p[0] | p[1] | p[2]),
+  'NAND': bits(p => 1 - (p[0] & p[1] & p[2])),
+  'NOR':  bits(p => 1 - (p[0] | p[1] | p[2])),
+  '다수결': bits(p => (p[0] + p[1] + p[2]) >= 2 ? 1 : 0),
+  'XOR(홀수)': bits(p => (p[0] + p[1] + p[2]) % 2),
+};
+const PRESETS = {
+  'AND':  [1, 1, 1, -2.5],
+  'OR':   [1, 1, 1, -0.5],
+  'NAND': [-1, -1, -1, 2.5],
+  'NOR':  [-1, -1, -1, 0.5],
+  '다수결': [1, 1, 1, -1.5],
+};
+let target = 'AND';
+
+const el = id => document.getElementById(id);
+const sl = { w1: el('w1'), w2: el('w2'), w3: el('w3'), b: el('b') };
+sl.w1.value = 1; sl.w2.value = 1; sl.w3.value = 1; sl.b.value = -2.5;
+
+const step = z => (z >= 0 ? 1 : 0);
+const fmt = (v, d = 2) => (Math.abs(v) < 1e-9 ? 0 : v).toFixed(d);
+const params = () => [+sl.w1.value, +sl.w2.value, +sl.w3.value, +sl.b.value];
+
+// ---------- 3D 투영 ----------
+let yaw = -0.6, pitch = 0.45;
+const DEF_YAW = -0.6, DEF_PITCH = 0.45;
+
+// 월드(x1,x2,x3) -> 화면. x1=오른쪽, x3=위, x2=깊이
+function project(p) {
+  const x = p[0] - C, y = p[2] - C, z = p[1] - C;
+  const x1 = x * Math.cos(yaw) + z * Math.sin(yaw);
+  const z1 = -x * Math.sin(yaw) + z * Math.cos(yaw);
+  const y2 = y * Math.cos(pitch) - z1 * Math.sin(pitch);
+  const z2 = y * Math.sin(pitch) + z1 * Math.cos(pitch);
+  return { sx: W / 2 + x1 * SCALE, sy: H / 2 - y2 * SCALE, d: z2 };   // d가 클수록 가까움
+}
+
+function line3(a, b, color, width, dash) {
+  const A = project(a), B = project(b);
+  ctx.strokeStyle = color; ctx.lineWidth = width;
+  ctx.setLineDash(dash || []);
+  ctx.beginPath(); ctx.moveTo(A.sx, A.sy); ctx.lineTo(B.sx, B.sy); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+const CORNERS = [];
+for (let i = 0; i < 8; i++) CORNERS.push([(i >> 2) & 1, (i >> 1) & 1, i & 1]);
+const EDGES = [];
+for (let i = 0; i < 8; i++) for (let k = 0; k < 3; k++) {
+  const j = i ^ (1 << k);
+  if (i < j) EDGES.push([i, j]);
+}
+
+function boxCorners(lo, hi) {
+  return CORNERS.map(c => c.map(v => (v ? hi : lo)));
+}
+
+// 평면 z=0 과 표시 상자의 교차 다각형
+function planePolygon(w, b) {
+  const bc = boxCorners(MIN, MAX);
+  const zv = bc.map(p => w[0] * p[0] + w[1] * p[1] + w[2] * p[2] + b);
+  const out = [];
+  EDGES.forEach(([i, j]) => {
+    const a = zv[i], c = zv[j];
+    if ((a < 0 && c > 0) || (a > 0 && c < 0)) {
+      const t = a / (a - c);
+      out.push(bc[i].map((v, k) => v + t * (bc[j][k] - v)));
+    } else if (a === 0) out.push(bc[i].slice());
+  });
+  // 중복 제거
+  const uniq = [];
+  out.forEach(p => { if (!uniq.some(q => Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]) < 1e-6)) uniq.push(p); });
+  if (uniq.length < 3) return [];
+  // 평면 위에서 각도 순 정렬
+  const n = w, nl = Math.hypot(...n);
+  const nn = n.map(v => v / nl);
+  let u = Math.abs(nn[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  const d = dot(u, nn);
+  u = u.map((v, k) => v - d * nn[k]);
+  const ul = Math.hypot(...u); u = u.map(v => v / ul);
+  const v = [nn[1]*u[2]-nn[2]*u[1], nn[2]*u[0]-nn[0]*u[2], nn[0]*u[1]-nn[1]*u[0]];
+  const cen = [0, 1, 2].map(k => uniq.reduce((s, p) => s + p[k], 0) / uniq.length);
+  uniq.sort((p, q) => {
+    const pa = Math.atan2(dot(p.map((x, k) => x - cen[k]), v), dot(p.map((x, k) => x - cen[k]), u));
+    const qa = Math.atan2(dot(q.map((x, k) => x - cen[k]), v), dot(q.map((x, k) => x - cen[k]), u));
+    return pa - qa;
+  });
+  return uniq;
+}
+
+function drawAxes() {
+  const o = [MIN, MIN, MIN];
+  const L = MAX - MIN;
+  [[[L,0,0],'#c0392b','x₁'],[[0,L,0],'#2980b9','x₂'],[[0,0,L],'#27ae60','x₃']].forEach(([d, col, name]) => {
+    const e = [o[0]+d[0], o[1]+d[1], o[2]+d[2]];
+    line3(o, e, col, 2.5);
+    const P = project(e);
+    ctx.fillStyle = col; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(name, P.sx + (d[0] ? 14 : 0), P.sy + (d[2] ? -8 : 14));
+  });
+}
+
+function drawFrame() {
+  // 표시 상자(연한 점선) + 입력 정육면체 [0,1]^3 (진한 실선)
+  const big = boxCorners(MIN, MAX);
+  EDGES.forEach(([i, j]) => line3(big[i], big[j], '#e2e2e2', 1, [4, 4]));
+  const cube = boxCorners(0, 1);
+  EDGES.forEach(([i, j]) => line3(cube[i], cube[j], '#999', 1.5));
+}
+
+function drawNormal(w, b) {
+  const nl = Math.hypot(...w);
+  if (nl < 1e-9) return;
+  const zc = w[0]*C + w[1]*C + w[2]*C + b;
+  const base = w.map((v, k) => C - v * zc / (nl * nl));      // 중심에서 평면까지 가장 가까운 점
+  const tip = base.map((v, k) => v + w[k] / nl * 0.55);
+  const A = project(base), B = project(tip);
+  ctx.strokeStyle = '#2a8f4e'; ctx.fillStyle = '#2a8f4e'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(A.sx, A.sy); ctx.lineTo(B.sx, B.sy); ctx.stroke();
+  const ang = Math.atan2(B.sy - A.sy, B.sx - A.sx);
+  ctx.beginPath();
+  ctx.moveTo(B.sx, B.sy);
+  ctx.lineTo(B.sx - 11 * Math.cos(ang - 0.4), B.sy - 11 * Math.sin(ang - 0.4));
+  ctx.lineTo(B.sx - 11 * Math.cos(ang + 0.4), B.sy - 11 * Math.sin(ang + 0.4));
+  ctx.closePath(); ctx.fill();
+}
+
+function render() {
+  const [w1, w2, w3, b] = params();
+  const w = [w1, w2, w3];
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+
+  drawFrame();
+  drawAxes();
+
+  // 평면과 점을 깊이 순으로 그린다 (먼 것부터)
+  const items = [];
+  const poly = planePolygon(w, b);
+  if (poly.length) {
+    const proj = poly.map(project);
+    const depth = proj.reduce((s, p) => s + p.d, 0) / proj.length;
+    items.push({ d: depth, draw: () => {
+      ctx.beginPath();
+      proj.forEach((p, i) => i ? ctx.lineTo(p.sx, p.sy) : ctx.moveTo(p.sx, p.sy));
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(42,143,110,0.28)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(30,110,80,0.9)'; ctx.lineWidth = 2; ctx.stroke();
+    }});
+  }
+  const tgt = GATES[target];
+  pts.forEach((p, i) => {
+    const z = w1*p[0] + w2*p[1] + w3*p[2] + b, y = step(z);
+    const P = project(p);
+    items.push({ d: P.d, draw: () => {
+      ctx.beginPath(); ctx.arc(P.sx, P.sy, 14, 0, Math.PI * 2);
+      ctx.fillStyle = y ? '#d9534f' : '#3b6fd4'; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = (y === tgt[i]) ? '#2e9e5b' : '#f0ad00'; ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(y, P.sx, P.sy + 5);
+      ctx.fillStyle = '#333'; ctx.font = '11px sans-serif';
+      ctx.fillText(`(${p.join(',')})`, P.sx, P.sy + 29);
+    }});
+  });
+  items.sort((a, b) => a.d - b.d).forEach(it => it.draw());
+  drawNormal(w, b);
+
+  updateText(w1, w2, w3, b, poly.length > 0);
+  updateTable(w1, w2, w3, b);
+}
+
+function updateText(w1, w2, w3, b, hasPlane) {
+  el('w1v').textContent = fmt(w1, 1); el('w2v').textContent = fmt(w2, 1);
+  el('w3v').textContent = fmt(w3, 1); el('bv').textContent = fmt(b, 1);
+  el('eq1').textContent = `z = ${fmt(w1,1)}·x₁ + ${fmt(w2,1)}·x₂ + ${fmt(w3,1)}·x₃ + ${fmt(b,1)}`;
+  const allZero = Math.abs(w1) < 1e-9 && Math.abs(w2) < 1e-9 && Math.abs(w3) < 1e-9;
+  if (allZero) {
+    el('eq2').textContent = 'w = 0 → 경계 평면 없음';
+    el('eqnote').textContent = `z는 항상 b = ${fmt(b,1)}. 입력과 무관하게 ${b >= 0 ? '항상 1' : '항상 0'}.`;
+  } else {
+    const nl = Math.hypot(w1, w2, w3);
+    el('eq2').textContent = `경계 평면: ${fmt(w1,1)}x₁ + ${fmt(w2,1)}x₂ + ${fmt(w3,1)}x₃ = ${fmt(-b,1)}`;
+    el('eqnote').textContent = hasPlane
+      ? `원점에서 평면까지의 거리 = |b|/‖w‖ = ${fmt(Math.abs(b)/nl)}.  w는 평면의 방향(법선), b는 평면의 위치를 정합니다.`
+      : '평면이 표시 범위 밖에 있습니다 (모든 점이 한쪽 값).';
+  }
+}
+
+function updateTable(w1, w2, w3, b) {
+  const tgt = GATES[target];
+  let ok = 0, html = '';
+  pts.forEach((p, i) => {
+    const z = w1*p[0] + w2*p[1] + w3*p[2] + b, y = step(z), good = y === tgt[i];
+    if (good) ok++;
+    html += `<tr><td>${p[0]}</td><td>${p[1]}</td><td>${p[2]}</td><td>${fmt(z)}</td>
+      <td class="o${y}">${y}</td><td>${tgt[i]}</td><td class="${good ? 'good' : 'bad'}">${good ? '✓' : '✗'}</td></tr>`;
+  });
+  el('tbody').innerHTML = html;
+  const v = el('verdict');
+  if (ok === 8) { v.className = 'verdict good'; v.textContent = `${target} 완성! (8/8 일치)`; }
+  else {
+    v.className = 'verdict';
+    v.textContent = `${target} 기준 ${ok}/8 일치` +
+      (target.startsWith('XOR') ? ' — 평면 하나로는 8/8이 불가능합니다. 직접 찾아보세요.' : '');
+  }
+}
+
+function buildButtons() {
+  const pr = el('presets');
+  pr.innerHTML = '<span class="note" style="width:100%">프리셋</span>';
+  Object.entries(PRESETS).forEach(([name, v]) => {
+    const bt = document.createElement('button'); bt.textContent = name;
+    bt.onclick = () => { sl.w1.value = v[0]; sl.w2.value = v[1]; sl.w3.value = v[2]; sl.b.value = v[3];
+      target = name; markTarget(); render(); };
+    pr.appendChild(bt);
+  });
+  const rs = document.createElement('button'); rs.textContent = '초기화 (0)';
+  rs.onclick = () => { sl.w1.value = 0; sl.w2.value = 0; sl.w3.value = 0; sl.b.value = 0; render(); };
+  pr.appendChild(rs);
+
+  const tg = el('targets');
+  tg.innerHTML = '<span class="note" style="width:100%">목표 게이트 (초록 테두리 = 정답과 일치)</span>';
+  Object.keys(GATES).forEach(name => {
+    const bt = document.createElement('button'); bt.textContent = name; bt.dataset.g = name;
+    bt.onclick = () => { target = name; markTarget(); render(); };
+    tg.appendChild(bt);
+  });
+  markTarget();
+}
+function markTarget() {
+  document.querySelectorAll('#targets button').forEach(b => b.classList.toggle('active', b.dataset.g === target));
+}
+
+// ---------- 드래그 회전 / 자동 회전 ----------
+let dragging = false, lx = 0, ly = 0;
+cv.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  yaw += (e.clientX - lx) * 0.01;
+  pitch = Math.max(-1.5, Math.min(1.5, pitch + (e.clientY - ly) * 0.01));
+  lx = e.clientX; ly = e.clientY; render();
+});
+cv.addEventListener('pointerup', () => dragging = false);
+cv.addEventListener('pointercancel', () => dragging = false);
+el('resetView').onclick = () => { yaw = DEF_YAW; pitch = DEF_PITCH; render(); };
+setInterval(() => { if (el('auto').checked && !dragging) { yaw += 0.012; render(); } }, 30);
+
+Object.values(sl).forEach(s => s.addEventListener('input', render));
+buildButtons();
+render();
+</script>
+</body>
+</html>
